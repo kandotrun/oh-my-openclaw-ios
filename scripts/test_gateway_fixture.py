@@ -21,6 +21,19 @@ class FixtureConcurrencyTests(unittest.TestCase):
         client.server = SimpleNamespace(messages={"session": []})
         return client
 
+    def test_retried_abort_emits_only_one_terminal_event(self):
+        client = self.client()
+        frames = []
+        client.send = frames.append
+        for request in ("first", "retry"):
+            client.dispatch({"type": "req", "id": request, "method": "chat.abort",
+                             "params": {"sessionKey": "session", "runId": "run"}})
+
+        events = [frame["payload"]["state"] for frame in frames if frame["type"] == "event"]
+        replies = [(frame["id"], frame["payload"]["aborted"]) for frame in frames if frame["type"] == "res"]
+        self.assertEqual(events, ["aborted"])
+        self.assertEqual(replies, [("first", True), ("retry", False)])
+
     def test_abort_during_last_pause_has_no_later_final_or_history(self):
         client = self.client()
         frames = []
