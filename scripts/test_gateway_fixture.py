@@ -47,6 +47,18 @@ class FixtureConcurrencyTests(unittest.TestCase):
                              "params": {"sessionKey": "session", **invalid}})
             self.assertEqual(frames.pop()["error"]["code"], "INVALID_REQUEST")
 
+    def test_session_patch_keeps_identity_and_applies_the_label(self):
+        client = self.client()
+        row = {"sessionId": "current", "label": "before"}
+        client.server.sessions = {"session": row}
+        frames = []
+        client.send = frames.append
+        client.dispatch({"type": "req", "id": "edit", "method": "sessions.patch",
+                         "params": {"key": "session", "label": "after", "sessionId": "other"}})
+
+        self.assertEqual(row, {"sessionId": "current", "label": "after"})
+        self.assertEqual(frames[0]["payload"]["entry"], row)
+
     def test_retried_abort_emits_only_one_terminal_event(self):
         client = self.client()
         frames = []
