@@ -59,6 +59,24 @@ class FixtureConcurrencyTests(unittest.TestCase):
         self.assertEqual(row, {"sessionId": "current", "label": "after"})
         self.assertEqual(frames[0]["payload"]["entry"], row)
 
+    def test_unknown_session_returns_invalid_request_without_crashing(self):
+        client = self.client()
+        client.server.sessions = {"session": {"sessionId": "current"}}
+        frames = []
+        client.send = frames.append
+
+        client.dispatch({"type": "req", "id": "missing-patch", "method": "sessions.patch",
+                         "params": {"key": "missing", "label": "renamed"}})
+        patch_res = frames.pop()
+        self.assertFalse(patch_res["ok"])
+        self.assertEqual(patch_res["error"]["code"], "INVALID_REQUEST")
+
+        client.dispatch({"type": "req", "id": "missing-history", "method": "chat.history",
+                         "params": {"sessionKey": "missing"}})
+        history_res = frames.pop()
+        self.assertFalse(history_res["ok"])
+        self.assertEqual(history_res["error"]["code"], "INVALID_REQUEST")
+
     def test_retried_abort_emits_only_one_terminal_event(self):
         client = self.client()
         frames = []

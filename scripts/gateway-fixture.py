@@ -128,9 +128,13 @@ class Client(socketserver.StreamRequestHandler):
             self.server.sessions[key] = row
             self.result(frame, {"ok": True, **row, "session": row})
         elif method == "sessions.patch":
-            row = self.server.sessions[params["key"]]
-            row.update({key: value for key, value in params.items() if key in ("model", "thinkingLevel", "label")})
-            self.result(frame, {"ok": True, "key": params["key"], "entry": row, "resolved": row})
+            key = params.get("key")
+            row = self.server.sessions.get(key)
+            if row is None:
+                self.send({"type": "res", "id": frame["id"], "ok": False, "error": {"code": "INVALID_REQUEST", "message": "Unknown session key"}})
+                return
+            row.update({field: value for field, value in params.items() if field in ("model", "thinkingLevel", "label")})
+            self.result(frame, {"ok": True, "key": key, "entry": row, "resolved": row})
         elif method == "chat.history":
             selector_error = None
             if "offset" in params and "messageId" in params:
@@ -140,7 +144,11 @@ class Client(socketserver.StreamRequestHandler):
             if selector_error:
                 self.send({"type": "res", "id": frame["id"], "ok": False, "error": {"code": "INVALID_REQUEST", "message": selector_error}})
                 return
-            key = params["sessionKey"]
+            key = params.get("sessionKey")
+            session = self.server.sessions.get(key)
+            if session is None:
+                self.send({"type": "res", "id": frame["id"], "ok": False, "error": {"code": "INVALID_REQUEST", "message": "Unknown session key"}})
+                return
             messages = self.server.messages.get(key, [])
             paging = {}
             if "messageId" not in params:
@@ -155,7 +163,6 @@ class Client(socketserver.StreamRequestHandler):
                 start = max(0, end - limit)
                 messages = messages[start:end]
                 paging = {"hasMore": start > 0, "nextOffset": offset + len(messages)}
-            session = self.server.sessions[key]
             self.result(frame, {"sessionKey": key, "sessionId": session["sessionId"], "messages": messages,
                                 "sessionInfo": {**session, "hasActiveRun": False, "activeRunIds": []}, **paging})
         elif method == "chat.send":
