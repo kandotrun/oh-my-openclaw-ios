@@ -127,8 +127,13 @@ class Client(socketserver.StreamRequestHandler):
         elif method == "sessions.messages.subscribe":
             self.result(frame, {"subscribed": True})
         elif method == "sessions.create":
+            title = params.get("titleSource", "New chat")
+            if not isinstance(title, str):
+                self.send({"type": "res", "id": frame["id"], "ok": False,
+                           "error": {"code": "INVALID_REQUEST", "message": "Expected a string for titleSource"}})
+                return
             key = "agent:fixture:dashboard:" + str(uuid.uuid4())
-            row = {"key": key, "agentId": "fixture", "sessionId": str(uuid.uuid4()), "displayName": params.get("titleSource", "New chat")[:30]}
+            row = {"key": key, "agentId": "fixture", "sessionId": str(uuid.uuid4()), "displayName": title[:30]}
             self.server.sessions[key] = row
             self.result(frame, {"ok": True, **row, "session": row})
         elif method == "sessions.patch":
