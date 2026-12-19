@@ -21,6 +21,21 @@ class FixtureConcurrencyTests(unittest.TestCase):
         client.server = SimpleNamespace(messages={"session": []})
         return client
 
+    def test_bad_title_does_not_create_a_session(self):
+        client = self.client()
+        client.server.sessions = {}
+        frames = []
+        client.send = frames.append
+        for title in (None, 5, [], {}):
+            with self.subTest(title=title):
+                client.dispatch({"type": "req", "id": "bad", "method": "sessions.create",
+                                 "params": {"titleSource": title}})
+                self.assertEqual(frames.pop()["error"]["code"], "INVALID_REQUEST")
+                self.assertEqual(client.server.sessions, {})
+        client.dispatch({"type": "req", "id": "new", "method": "sessions.create"})
+        self.assertEqual(frames.pop()["payload"]["session"]["displayName"], "New chat")
+        self.assertEqual(len(client.server.sessions), 1)
+
     def test_malformed_params_allow_a_followup_request(self):
         client = self.client()
         frames = []
