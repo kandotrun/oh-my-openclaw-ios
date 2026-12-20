@@ -78,6 +78,21 @@ class FixtureConcurrencyTests(unittest.TestCase):
             thread_cls.assert_called_once()
             thread_cls.return_value.start.assert_called_once()
 
+    def test_chat_send_does_not_persist_message_when_ack_fails(self):
+        client = self.client()
+        client.server.sessions = {"session": {"sessionId": "current"}}
+
+        def broken_send(_frame):
+            raise OSError("socket closed")
+
+        client.send = broken_send
+        with patch.object(fixture.threading, "Thread") as thread_cls:
+            with self.assertRaises(OSError):
+                client.dispatch({"type": "req", "id": "send-err", "method": "chat.send",
+                                 "params": {"sessionKey": "session", "idempotencyKey": "run-err", "message": "hello"}})
+            self.assertEqual(client.server.messages, {"session": []})
+            thread_cls.assert_not_called()
+
     def test_malformed_params_allow_a_followup_request(self):
         client = self.client()
         frames = []

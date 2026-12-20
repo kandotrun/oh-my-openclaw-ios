@@ -186,9 +186,9 @@ class Client(socketserver.StreamRequestHandler):
                 self.send({"type": "res", "id": frame["id"], "ok": False,
                            "error": {"code": "INVALID_REQUEST", "message": "Expected non-empty string idempotencyKey and string message"}})
                 return
+            self.result(frame, {"runId": run_id, "status": "started"})
             with self.lock:
                 self.server.messages.setdefault(key, []).append({"role": "user", "content": [{"type": "text", "text": message}], "__openclaw": {"id": run_id}})
-            self.result(frame, {"runId": run_id, "status": "started"})
             threading.Thread(target=self.respond, args=({"idempotencyKey": run_id, "sessionKey": key},), daemon=True).start()
         elif method == "chat.abort":
             with self.lock:
