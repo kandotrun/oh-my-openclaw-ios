@@ -94,3 +94,11 @@ The transport is app-owned because the official Swift package is nested in the O
 
 Adapted OpenClaw authentication code retains its upstream MIT notice in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 The app icon source is [App/AppIcon.icon](App/AppIcon.icon), an Icon Composer document with a shared transparent claw mask, separate coral and milky glass layers, and native material effects. Xcode compiles its appearance variants and legacy icons for iOS 18. Use XcodeGen 2.45.1 or later, and run `swift scripts/generate-icon.swift` to export native previews to `build/icon-previews`; Xcode 27 also exports both design generations 26 and 27. Edit the layered document in Icon Composer rather than replacing it with a flattened PNG.
+
+## Feedback & Feature Requests
+
+Both humans and AI agents can submit bug reports or feature requests through the unified intake (please do not include personal data, secrets, or credentials):
+
+- Guide & API spec: https://kan.2-38.com/en/feedback
+- Agent skill: https://kan.2-38.com/SKILL.md
+- Public MCP: `https://kan.2-38.com/mcp` (`get_feedback_challenge` → `submit_feedback` with `project: "kandotrun/oh-my-openclaw-ios"`)
