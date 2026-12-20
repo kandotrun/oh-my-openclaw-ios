@@ -36,6 +36,48 @@ class FixtureConcurrencyTests(unittest.TestCase):
         self.assertEqual(frames.pop()["payload"]["session"]["displayName"], "New chat")
         self.assertEqual(len(client.server.sessions), 1)
 
+    def test_chat_send_rejects_invalid_params_before_acknowledging(self):
+        client = self.client()
+        client.server.sessions = {"session": {"sessionId": "current"}}
+        frames = []
+        client.send = frames.append
+        invalid_cases = [
+            {"idempotencyKey": "run-1", "message": "hi"},
+            {"sessionKey": "missing", "idempotencyKey": "run-1", "message": "hi"},
+            {"sessionKey": None, "idempotencyKey": "run-1", "message": "hi"},
+            {"sessionKey": [], "idempotencyKey": "run-1", "message": "hi"},
+            {"sessionKey": {}, "idempotencyKey": "run-1", "message": "hi"},
+            {"sessionKey": "session", "message": "hi"},
+            {"sessionKey": "session", "idempotencyKey": "", "message": "hi"},
+            {"sessionKey": "session", "idempotencyKey": 5, "message": "hi"},
+            {"sessionKey": "session", "idempotencyKey": [], "message": "hi"},
+            {"sessionKey": "session", "idempotencyKey": "run-1"},
+            {"sessionKey": "session", "idempotencyKey": "run-1", "message": None},
+            {"sessionKey": "session", "idempotencyKey": "run-1", "message": 5},
+            {"sessionKey": "session", "idempotencyKey": "run-1", "message": []},
+        ]
+        with patch.object(fixture.threading, "Thread") as thread_cls:
+            for params in invalid_cases:
+                with self.subTest(params=params):
+                    frames.clear()
+                    client.dispatch({"type": "req", "id": "bad-send", "method": "chat.send", "params": params})
+                    self.assertEqual(len(frames), 1)
+                    self.assertFalse(frames[0]["ok"])
+                    self.assertEqual(frames[0]["error"]["code"], "INVALID_REQUEST")
+                    self.assertEqual(client.server.messages, {"session": []})
+                    thread_cls.assert_not_called()
+
+            frames.clear()
+            client.dispatch({"type": "req", "id": "good-send", "method": "chat.send",
+                             "params": {"sessionKey": "session", "idempotencyKey": "run-1", "message": "hello"}})
+            self.assertEqual(len(frames), 1)
+            self.assertTrue(frames[0]["ok"])
+            self.assertEqual(frames[0]["payload"], {"runId": "run-1", "status": "started"})
+            self.assertEqual(len(client.server.messages["session"]), 1)
+            self.assertEqual(client.server.messages["session"][0]["content"][0]["text"], "hello")
+            thread_cls.assert_called_once()
+            thread_cls.return_value.start.assert_called_once()
+
     def test_malformed_params_allow_a_followup_request(self):
         client = self.client()
         frames = []
