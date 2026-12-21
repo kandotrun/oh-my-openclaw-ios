@@ -163,6 +163,53 @@ class FixtureConcurrencyTests(unittest.TestCase):
         self.assertFalse(history_res["ok"])
         self.assertEqual(history_res["error"]["code"], "INVALID_REQUEST")
 
+    def test_unhashable_or_non_string_session_keys_return_invalid_request(self):
+        client = self.client()
+        client.server.sessions = {"session": {"sessionId": "current", "label": "before"}}
+        frames = []
+        client.send = frames.append
+        for bad_key in (None, 5, [], {}):
+            with self.subTest(bad_key=bad_key):
+                client.dispatch({"type": "req", "id": "bad-patch", "method": "sessions.patch",
+                                 "params": {"key": bad_key, "label": "after"}})
+                patch_res = frames.pop()
+                self.assertFalse(patch_res["ok"])
+                self.assertEqual(patch_res["error"]["code"], "INVALID_REQUEST")
+                self.assertEqual(client.server.sessions["session"]["label"], "before")
+
+                client.dispatch({"type": "req", "id": "bad-history", "method": "chat.history",
+                                 "params": {"sessionKey": bad_key}})
+                history_res = frames.pop()
+                self.assertFalse(history_res["ok"])
+                self.assertEqual(history_res["error"]["code"], "INVALID_REQUEST")
+
+    def test_chat_abort_rejects_invalid_params_without_mutating_state(self):
+        client = self.client()
+        frames = []
+        client.send = frames.append
+        invalid_cases = [
+            {},
+            {"sessionKey": "session"},
+            {"runId": "", "sessionKey": "session"},
+            {"runId": None, "sessionKey": "session"},
+            {"runId": 5, "sessionKey": "session"},
+            {"runId": [], "sessionKey": "session"},
+            {"runId": {}, "sessionKey": "session"},
+            {"runId": "run-1"},
+            {"runId": "run-1", "sessionKey": ""},
+            {"runId": "run-1", "sessionKey": None},
+            {"runId": "run-1", "sessionKey": 5},
+            {"runId": "run-1", "sessionKey": []},
+        ]
+        for params in invalid_cases:
+            with self.subTest(params=params):
+                frames.clear()
+                client.dispatch({"type": "req", "id": "bad-abort", "method": "chat.abort", "params": params})
+                self.assertEqual(len(frames), 1)
+                self.assertFalse(frames[0]["ok"])
+                self.assertEqual(frames[0]["error"]["code"], "INVALID_REQUEST")
+                self.assertEqual(client.stopped, set())
+
     def test_retried_abort_emits_only_one_terminal_event(self):
         client = self.client()
         frames = []

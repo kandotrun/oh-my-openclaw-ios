@@ -138,10 +138,10 @@ class Client(socketserver.StreamRequestHandler):
             self.result(frame, {"ok": True, **row, "session": row})
         elif method == "sessions.patch":
             key = params.get("key")
-            row = self.server.sessions.get(key)
-            if row is None:
+            if not isinstance(key, str) or key not in self.server.sessions:
                 self.send({"type": "res", "id": frame["id"], "ok": False, "error": {"code": "INVALID_REQUEST", "message": "Unknown session key"}})
                 return
+            row = self.server.sessions[key]
             row.update({field: value for field, value in params.items() if field in ("model", "thinkingLevel", "label")})
             self.result(frame, {"ok": True, "key": key, "entry": row, "resolved": row})
         elif method == "chat.history":
@@ -154,10 +154,10 @@ class Client(socketserver.StreamRequestHandler):
                 self.send({"type": "res", "id": frame["id"], "ok": False, "error": {"code": "INVALID_REQUEST", "message": selector_error}})
                 return
             key = params.get("sessionKey")
-            session = self.server.sessions.get(key)
-            if session is None:
+            if not isinstance(key, str) or key not in self.server.sessions:
                 self.send({"type": "res", "id": frame["id"], "ok": False, "error": {"code": "INVALID_REQUEST", "message": "Unknown session key"}})
                 return
+            session = self.server.sessions[key]
             messages = self.server.messages.get(key, [])
             paging = {}
             if "messageId" not in params:
@@ -191,12 +191,18 @@ class Client(socketserver.StreamRequestHandler):
                 self.server.messages.setdefault(key, []).append({"role": "user", "content": [{"type": "text", "text": message}], "__openclaw": {"id": run_id}})
             threading.Thread(target=self.respond, args=({"idempotencyKey": run_id, "sessionKey": key},), daemon=True).start()
         elif method == "chat.abort":
+            run_id = params.get("runId")
+            session_key = params.get("sessionKey")
+            if not isinstance(run_id, str) or not run_id or not isinstance(session_key, str) or not session_key:
+                self.send({"type": "res", "id": frame["id"], "ok": False,
+                           "error": {"code": "INVALID_REQUEST", "message": "Expected non-empty string runId and sessionKey"}})
+                return
             with self.lock:
-                if params["runId"] in self.finished or params["runId"] in self.stopped:
+                if run_id in self.finished or run_id in self.stopped:
                     self.result(frame, {"ok": True, "aborted": False})
                 else:
-                    self.stopped.add(params["runId"])
-                    self.emit("chat", {"runId": params["runId"], "sessionKey": params["sessionKey"], "state": "aborted"})
+                    self.stopped.add(run_id)
+                    self.emit("chat", {"runId": run_id, "sessionKey": session_key, "state": "aborted"})
                     self.result(frame, {"ok": True, "aborted": True})
         else:
             self.send({"type": "res", "id": frame["id"], "ok": False, "error": {"code": "INVALID_REQUEST", "message": "Unsupported fixture method"}})
