@@ -19,25 +19,40 @@ import uuid
 class Client(socketserver.StreamRequestHandler):
     def handle(self):
         headers = {}
-        self.rfile.readline()
-        while True:
-            line = self.rfile.readline()
-            if line in (b"\r\n", b"\n", b""):
-                break
-            key, value = line.decode().split(":", 1)
-            headers[key.lower()] = value.strip()
-        digest = hashlib.sha1((headers["sec-websocket-key"] + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode()).digest()
-        accept = base64.b64encode(digest).decode()
-        self.wfile.write(("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: " + accept + "\r\n\r\n").encode())
-        self.wfile.flush()
+        try:
+            request_line = self.rfile.readline()
+            if not request_line:
+                return
+            while True:
+                line = self.rfile.readline()
+                if line in (b"\r\n", b"\n", b""):
+                    break
+                decoded = line.decode("latin-1")
+                if ":" not in decoded:
+                    self.wfile.write(b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                    self.wfile.flush()
+                    return
+                key, value = decoded.split(":", 1)
+                headers[key.strip().lower()] = value.strip()
+            ws_key = headers.get("sec-websocket-key", "")
+            if not ws_key:
+                self.wfile.write(b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                self.wfile.flush()
+                return
+            digest = hashlib.sha1((ws_key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode()).digest()
+            accept = base64.b64encode(digest).decode()
+            self.wfile.write(("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: " + accept + "\r\n\r\n").encode())
+            self.wfile.flush()
+        except (EOFError, ConnectionError, BrokenPipeError, OSError):
+            return
         self.lock = threading.RLock()
         self.seq = 0
         self.timestamp = int(time.time() * 1000)
-        self.emit("connect.challenge", {"nonce": "fixture-challenge", "ts": self.timestamp}, sequence=False)
         self.admitted = False
         self.stopped = set()
         self.finished = set()
         try:
+            self.emit("connect.challenge", {"nonce": "fixture-challenge", "ts": self.timestamp}, sequence=False)
             while True:
                 frame = self.receive()
                 if frame is None:
@@ -46,28 +61,48 @@ class Client(socketserver.StreamRequestHandler):
         except (EOFError, ConnectionError, BrokenPipeError, OSError):
             return
 
+    def read_exact(self, size):
+        chunks = []
+        remaining = size
+        while remaining > 0:
+            chunk = self.rfile.read(remaining)
+            if not chunk:
+                raise EOFError
+            chunks.append(chunk)
+            remaining -= len(chunk)
+        return b"".join(chunks)
+
     def receive(self):
-        header = self.rfile.read(2)
-        if len(header) != 2:
-            raise EOFError
-        opcode, length = header[0] & 15, header[1] & 127
-        if length == 126:
-            length = struct.unpack("!H", self.rfile.read(2))[0]
-        elif length == 127:
-            length = struct.unpack("!Q", self.rfile.read(8))[0]
-        if length > 26_214_400:
-            raise ConnectionError
-        masked = header[1] & 128
-        mask = self.rfile.read(4) if masked else b""
-        payload = self.rfile.read(length)
-        if masked:
-            payload = bytes(value ^ mask[i % 4] for i, value in enumerate(payload))
-        if opcode == 8:
-            return None
-        if opcode == 9:
-            self.send_bytes(payload, opcode=10)
-            return self.receive()
-        return json.loads(payload)
+        while True:
+            header = self.read_exact(2)
+            opcode, length = header[0] & 15, header[1] & 127
+            if length == 126:
+                length = struct.unpack("!H", self.read_exact(2))[0]
+            elif length == 127:
+                length = struct.unpack("!Q", self.read_exact(8))[0]
+            if length > 26_214_400 or (opcode >= 8 and length > 125):
+                raise ConnectionError
+            masked = header[1] & 128
+            mask = self.read_exact(4) if masked else b""
+            payload = self.read_exact(length)
+            if masked:
+                payload = bytes(value ^ mask[i % 4] for i, value in enumerate(payload))
+            if opcode == 8:
+                return None
+            if opcode == 9:
+                self.send_bytes(payload, opcode=10)
+                continue
+            if opcode == 10:
+                continue
+            if opcode not in (1, 2):
+                raise ConnectionError
+            try:
+                frame = json.loads(payload.decode("utf-8"))
+            except (UnicodeDecodeError, json.JSONDecodeError) as error:
+                raise ConnectionError from error
+            if not isinstance(frame, dict):
+                raise ConnectionError
+            return frame
 
     def send_bytes(self, payload, opcode=1):
         with self.lock:

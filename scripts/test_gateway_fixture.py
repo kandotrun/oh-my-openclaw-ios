@@ -1,5 +1,7 @@
 import importlib.util
+import io
 from pathlib import Path
+import struct
 import threading
 from types import SimpleNamespace
 import unittest
@@ -267,6 +269,59 @@ class FixtureConcurrencyTests(unittest.TestCase):
         self.assertFalse(first.is_alive())
         self.assertFalse(second.is_alive())
         self.assertEqual([frame["seq"] for frame in frames], [1, 2])
+
+    def _raw_client(self, raw):
+        client = self.client()
+        client.rfile = io.BytesIO(raw)
+        client.wfile = io.BytesIO()
+        return client
+
+    def test_receive_handles_pong_and_many_pings_without_recursing(self):
+        # 1200 pings would exceed Python's default recursion limit if handled recursively.
+        raw = b"\x8a\x02hi" + (b"\x89\x00" * 1200) + b"\x81\x0e{\"type\":\"req\"}"
+        client = self._raw_client(raw)
+        frame = client.receive()
+        self.assertEqual(frame, {"type": "req"})
+        # Each ping should produce one 2-byte empty pong frame (0x8a 0x00).
+        self.assertEqual(client.wfile.getvalue(), b"\x8a\x00" * 1200)
+
+    def test_receive_rejects_short_reads_invalid_json_and_oversized_control_frames(self):
+        for raw in (
+            b"\x81",
+            b"\x81\x7e\x01",
+            b"\x81\x7f\x00\x00\x00",
+            b"\x81\x82\xaa\xbb",
+            b"\x81\x05ab",
+        ):
+            with self.subTest(truncated=raw):
+                with self.assertRaises(EOFError):
+                    self._raw_client(raw).receive()
+
+        oversized_ping = bytes([0x89, 126]) + struct.pack("!H", 126) + (b"x" * 126)
+        for raw in (
+            b"\x81\x03abc",
+            b"\x81\x02[]",
+            b"\x81\x02\xff\xfe",
+            b"\x83\x02{}",
+            oversized_ping,
+        ):
+            with self.subTest(malformed=raw[:8]):
+                with self.assertRaises(ConnectionError):
+                    self._raw_client(raw).receive()
+
+    def test_handshake_rejects_missing_key_or_malformed_header_with_400(self):
+        for raw in (
+            b"GET / HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n",
+            b"GET / HTTP/1.1\r\nMalformedHeaderLine\r\n\r\n",
+        ):
+            with self.subTest(raw=raw):
+                client = self._raw_client(raw)
+                client.handle()
+                self.assertTrue(client.wfile.getvalue().startswith(b"HTTP/1.1 400 Bad Request\r\n"))
+
+        empty_client = self._raw_client(b"")
+        empty_client.handle()
+        self.assertEqual(empty_client.wfile.getvalue(), b"")
 
 
 if __name__ == "__main__":
